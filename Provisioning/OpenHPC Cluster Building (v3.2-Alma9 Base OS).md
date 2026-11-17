@@ -744,6 +744,71 @@ wwsh -y provision set node01   --fileadd=ifcfg-ib0.ww
 
 ### ### 3.9.5 Optionally configure stateful provisioning
 
+#### #### Add module in bootstrap
+
+```bash
+echo 'modprobe += ext4, vfat, nls_cp437, nls_ascii' >> /etc/warewulf/bootstrap.conf
+```
+
+#### #### Add GRUB2 bootloader and re-assemble VNFS image
+```bash
+yum -y --installroot=${CHROOT} install  grub2 grub2-efi grub2-efi-modules
+wwvnfs --chroot ${CHROOT}
+```
+
+#### #### Copy Filesystem cmds files
+```bash
+ll  /etc/warewulf/filesystem/examples/
+
+cat /etc/warewulf/filesystem/examples/gpt_example.cmds
+
+# dasandata custom cmds.
+cd  /root/
+git clone https://github.com/dasandata/Open_HPC
+cp  /root/Open_HPC/Provisioning/*.cmds   /etc/warewulf/filesystem/
+ll  /etc/warewulf/filesystem/
+```
+
+#### #### In GPT, Add GRUB2 bootloader for sda
+```bash
+wwsh -y provision set --filesystem=gpt_sda  node01
+wwsh -y provision set --bootloader=sda      node01
+```
+
+#### #### In UEFI, Add GRUB2 bootloader for sda
+```bash
+wwsh -y provision set --filesystem=efi_sda  node01
+wwsh -y provision set --bootloader=sda      node01
+```
+
+#### #### In UEFI, Add GRUB2 bootloader for NVME
+```bash
+wwsh -y provision set --filesystem=efi_nvme  node01
+wwsh -y provision set --bootloader=nvme0n1   node01
+```
+
+#### #### Configure local boot (after successful provisioning)
+```bash
+wwsh provision set --bootlocal=normal  node01
+```
+
+#### #### Configure PXE boot (Disk ReFormat)
+```bash
+wwsh -y provision set --bootlocal=FALSE
+wwsh provision print  | grep "BOOTLOCAL"
+```
+
+#### #### Remove Stateful config.
+```bash
+wwsh object modify -s FS=           -t node   node01
+wwsh object modify -s BOOTLOADER=   -t node   node01
+wwsh object modify -s BOOTLOCAL=    -t node   node01
+```
+
+#### #### stateful 로 전환할 경우, 원래의 네트워크 디바이스 이름으로 ifcfg 가 생성되도록 devname 을 변경.
+```bash
+wwsh node set  node01   --netdev eth0  --netrename  enp175s0f0
+```
 
 #### #### 외부 네트워크 접근을 허용시 필요한 ifcfg file 생성 및 import.
 ```bash

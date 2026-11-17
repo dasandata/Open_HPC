@@ -754,6 +754,12 @@ wwsh -y provision set node01   --fileadd=ifcfg-ib0.ww
 
 ### ### 3.9.5 Optionally configure stateful provisioning
 
+#### #### Add module in bootstrap
+
+```bash
+echo 'modprobe += ext4, vfat, nls_cp437, nls_ascii' >> /etc/warewulf/bootstrap.conf
+```
+
 #### #### Add GRUB2 bootloader and re-assemble VNFS image
 ```bash
 yum -y --installroot=${CHROOT} install  grub2 grub2-efi grub2-efi-modules
@@ -798,7 +804,7 @@ wwsh provision set --bootlocal=normal  node01
 
 #### #### Configure PXE boot (Disk ReFormat)
 ```bash
-wwsh -y provision set --bootlocal=FALSE  node01
+wwsh -y provision set --bootlocal=FALSE
 wwsh provision print  | grep "BOOTLOCAL"
 ```
 
@@ -813,6 +819,7 @@ wwsh object modify -s BOOTLOCAL=    -t node   node01
 ```bash
 wwsh node set  node01   --netdev eth0  --netrename  enp175s0f0
 ```
+
 
 #### #### stateful 로 전환 후 외부 네트워크 접근을 허용시 필요한 ifcfg file 생성 및 import.
 ```bash

@@ -406,6 +406,29 @@ systemctl enable slurmd.service
 EOF
 ```
 
+### 3.8.3 Customize system configuration
+#### Add NFS client mounts of /home and /opt/ohpc/pub and /{ETC} to base image.
+
+```bash
+# 변경 전 conf 백업
+cp -a /etc/warewulf/warewulf.conf /etc/warewulf/warewulf.conf.bak
+
+# 노드에 추가할 NFS 디렉토리 추가. 여기선 /data 디렉토리 추가
+sed -i '/export options: ro,sync,no_root_squash/a\
+    - path: /data\
+      export options: rw,sync' /etc/warewulf/warewulf.conf
+
+sed -n '/^nfs:/,/systemd name/p' /etc/warewulf/warewulf.conf
+
+wwctl configure nfs
+
+exportfs -v | grep /data
+
+wwctl image exec --build=false almalinux-10 -- /bin/bash -ex <<- EOF
+mkdir -p /data
+EOF
+```
+
 ### ### 3.8.4 Additional Customization (optional)
 
 #### #### 3.8.4.1 Enable InfiniBand drivers
@@ -469,7 +492,7 @@ dnf -y install nvidia-driver-cuda cuda-devel-ohpc
 wwctl image exec --build=false almalinux-10 -- /bin/bash -ex <<- EOF
 dnf -y update kernel kernel-core kernel-modules
 dnf -y install cuda-repo-ohpc
-dnf -y install kmod-nvidia-latest-dkms nvidia-driver-cuda
+dnf -y install kmod-nvidia-open-dkms nvidia-driver-cuda
 KVER=\$(rpm -q --queryformat='%{version}-%{release}.%{arch}\n' \
 kernel-core | sort -r | head -1)
 echo "Building modules for kernel: \$KVER"
@@ -944,7 +967,7 @@ EOF
 
 cat /etc/my.cnf.d/innodb.cnf
 
-mv /var/lib/mysql/ib_logfile* /tmp/
+#mv /var/lib/mysql/ib_logfile* /tmp/
 
 systemctl  restart   mariadb
 
@@ -1138,7 +1161,7 @@ wwvnfs --chroot  ${CHROOT}
 
 ## ## CUDA 설치 (master only)
 ```bash
-dnf -y install cuda-13-1   >> dasan_log_ohpc_cuda-master.txt 2>&1
+dnf -y install cuda-13-5   >> dasan_log_ohpc_cuda-master.txt 2>&1
 tail dasan_log_ohpc_cuda-master.txt
 
 ls -l /usr/local | grep cuda
@@ -1147,7 +1170,7 @@ ls -l /usr/local | grep cuda
 ```bash
 mkdir /opt/ohpc/pub/apps/cuda/
 
-for VER in  13.1
+for VER in  13.5
   do echo $VER
   mv /usr/local/cuda-$VER  /opt/ohpc/pub/apps/cuda/$VER
   done
@@ -1166,20 +1189,20 @@ rm -f /usr/local/cuda-13
 mkdir /root/cudnn/
 cd    /root/cudnn/
 
-wget https://developer.download.nvidia.com/compute/cudnn/redist/cudnn/linux-x86_64/cudnn-linux-x86_64-9.19.1.2_cuda13-archive.tar.xz
+wget https://developer.download.nvidia.com/compute/cudnn/redist/cudnn/linux-x86_64/cudnn-linux-x86_64-9.28.1.4_cuda13-archive.tar.xz
 
 # 압축 해제 후 /opt/ohpc/pub/apps/cuda 아래로 이동.
 
-VER=13.1
+VER=13.5
 echo "CUDA-$VER"
 
-tar -xvf cudnn-linux-x86_64-9.19.1.2_cuda13-archive.tar.xz
+tar -xvf cudnn-linux-x86_64-9.28.1.4_cuda13-archive.tar.xz
 
-chmod a+r  cudnn-linux-x86_64-9.19.1.2_cuda13-archive/include/*
-chmod a+r  cudnn-linux-x86_64-9.19.1.2_cuda13-archive/lib/*
+chmod a+r  cudnn-linux-x86_64-9.28.1.4_cuda13-archive/include/*
+chmod a+r  cudnn-linux-x86_64-9.28.1.4_cuda13-archive/lib/*
 
-mv  cudnn-linux-x86_64-9.19.1.2_cuda13-archive/include/cudnn.h  /opt/ohpc/pub/apps/cuda/$VER/include/
-mv  cudnn-linux-x86_64-9.19.1.2_cuda13-archive/lib/libcudnn*    /opt/ohpc/pub/apps/cuda/$VER/lib64/
+mv  cudnn-linux-x86_64-9.28.1.4_cuda13-archive/include/cudnn.h  /opt/ohpc/pub/apps/cuda/$VER/include/
+mv  cudnn-linux-x86_64-9.28.1.4_cuda13-archive/lib/libcudnn*    /opt/ohpc/pub/apps/cuda/$VER/lib64/
 
 rm -rf   cuda/
 
@@ -1194,11 +1217,13 @@ git clone https://github.com/dasandata/Open_HPC
 cd /root/Open_HPC/
 git pull
 
+rm -f /opt/ohpc/pub/modulefiles/cuda
+
 # Add CUDA Module File by each version
 mkdir -p /opt/ohpc/pub/modulefiles/cuda
 MODULES_DIR="/opt/ohpc/pub/modulefiles"
 
-for CUDA_VERSION in 12.9
+for CUDA_VERSION in 13.5
   do cp -a /root/Open_HPC/Module_Template/cuda.txt ${MODULES_DIR}/cuda/${CUDA_VERSION}
   sed -i "s/{version}/${CUDA_VERSION}/" ${MODULES_DIR}/cuda/${CUDA_VERSION}
 done
