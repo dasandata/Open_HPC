@@ -127,6 +127,7 @@ firewall-cmd --add-masquerade --zone=public --permanent
 
 firewall-cmd --change-interface=${EXT_NIC}  --zone=public    --permanent
 firewall-cmd --change-interface=${INT_NIC}  --zone=trusted   --permanent
+firewall-cmd --zone=trusted --change-interface=${INT_NIC}
 
 firewall-cmd --reload
 systemctl restart firewalld
