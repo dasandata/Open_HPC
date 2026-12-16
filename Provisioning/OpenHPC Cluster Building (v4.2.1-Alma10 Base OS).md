@@ -16,7 +16,7 @@
 [7]: OpenHPC%20Cluster%20Building%20(v4.0-Alma10%20Base%20OS).md#-7-gpu-node-provisioning-of-openhpc-cluster
 [END]: OpenHPC%20Cluster%20Building%20(v4.0-Alma10%20Base%20OS).md#end
 
-# Dasandata Standard Recipes of OpenHPC Cluster Building (v4.0-Alma10 Base OS)[2025.12]
+# Dasandata Standard Recipes of OpenHPC Cluster Building (v4.2.1-Alma10 Base OS)[2026.12]
 
 \# 참조 링크 : http://openhpc.community/  
 \# Root 로 로그인 하여 설치를 시작 합니다.  
@@ -83,8 +83,14 @@ export MASTER_NETWORK=10.1.1.0
 export NODE_INT_NIC=eth0
 
 # 인터페이스 이름.
-export EXT_NIC=eno1 # 외부망.
-export INT_NIC=eno2 # 내부망.
+export EXT_NIC=eno1 # 외부망.      # ip a 로 확인 (eno8303 등)
+export INT_NIC=eno2 # 내부망.      # ip a 로 확인 (eno8403 등)
+
+export IB_NIC=ib0                 # ip a 로 확인 (ibp3s0 등)
+export MASTER_IPOIB=172.1.1.200
+export IPOIB_PREFIX=24
+export IPOIB_NETMASK=255.255.255.0
+export NODE_IB_NIC=ib0
 
 # end of file.
 EOF
@@ -249,23 +255,21 @@ systemctl enable opensm
 systemctl start opensm
 ```
 
-### ### 3.5.3 Copy ib0 template to master for IPoIB(IP Over InfiniBand)
+### ### 3.5.3 Enable IPoIB(IP Over InfiniBand) interface on master node
 ```bash
-cp  /opt/ohpc/pub/examples/network/centos/ifcfg-ib0   /etc/sysconfig/network-scripts
 
+# IPoIB 인터페이스 이름 확인 (ib0 또는 ibp3s0 등)
+ip a | grep -i ib
+
+# IPoIB 연결 생성 (주소/프리픽스/MTU)
+nmcli connection add type infiniband con-name ipoib ifname ${IB_NIC} \
+	ipv4.method manual ipv4.addresses ${MASTER_IPOIB}/${IPOIB_PREFIX} infiniband.mtu 4096
+
+nmcli connection up ipoib
+nmcli connection show ipoib | grep -i "ipv4.addresses\|mtu"
 ```
 
-### ### 3.5.4 Define local IPoIB(IP Over InfiniBand) address and netmask
-```bash
-sed -i "s/master_ipoib/172.1.1.200/"      /etc/sysconfig/network-scripts/ifcfg-ib0
-sed -i "s/ipoib_netmask/255.255.255.0/"   /etc/sysconfig/network-scripts/ifcfg-ib0
-
-echo  "MTU=4096"  >>  /etc/sysconfig/network-scripts/ifcfg-ib0
-
-cat /etc/sysconfig/network-scripts/ifcfg-ib0
-```
-
-### ### 3.5.5 configure NetworkManager to *not* override local /etc/resolv.conf
+### ### 3.5.4 configure NetworkManager to *not* override local /etc/resolv.conf
 ```bash
 echo "[main]"   >  /etc/NetworkManager/conf.d/90-dns-none.conf
 echo "dns=none" >> /etc/NetworkManager/conf.d/90-dns-none.conf
@@ -273,7 +277,7 @@ echo "dns=none" >> /etc/NetworkManager/conf.d/90-dns-none.conf
 systemctl restart NetworkManager
 ```
 
-### ### 3.5.6 Initiate ib0 (InfiniBand Interface 0)
+### ### 3.5.5 Check InfiniBand / IPoIB status
 ```bash
 ip a
 
@@ -284,9 +288,11 @@ ibstatus
 ibhosts
 ```
 
-### ### 3.5.7 ib 방화벽 zone 설정 변경
+### ### 3.5.6 ib 방화벽 zone 설정 변경
 ```bash
-firewall-cmd --change-interface=ib0  --zone=trusted   --permanent
+firewall-cmd --change-interface=${IB_NIC}  --zone=trusted   --permanent
+
+firewall-cmd --zone=trusted --change-interface=${IB_NIC}
 
 firewall-cmd --reload && systemctl restart firewalld
 
@@ -305,7 +311,7 @@ ifconfig ${INT_NIC}
 ```
 
 ```bash
-# 적절한 네트워크 인터페이스와 설정을 사용하도록 warewulf.conf 파일을 수정  
+#  warewulf.conf 파일을 환경에 맞는 인터페이스와 설정으로 수정  
 yq -i ".ipaddr = \"${MASTER_IP}\"" /etc/warewulf/warewulf.conf
 yq -i ".netmask = \"${MASTER_SUBNET}\"" /etc/warewulf/warewulf.conf
 yq -i ".network = \"${MASTER_NETWORK}\"" /etc/warewulf/warewulf.conf
@@ -316,36 +322,36 @@ yq -i '.dhcp.template = "static"' /etc/warewulf/warewulf.conf
 cat /etc/warewulf/warewulf.conf
 
 # 부팅 시 /opt 디렉터리가 마운트되도록 nodes.conf 파일을 수정
-perl -pi -e "s/defaults,noauto,nofail,ro/defaults,nofail,ro/" /etc/warewulf/nodes.conf
+sed -i "s/defaults,noauto,nofail,ro/defaults,nofail,ro/" /etc/warewulf/nodes.conf
 
 grep "noauto"  /etc/warewulf/nodes.conf  # 출력물 없어야함
 
-# 내부 네트워크 인터페이스에서 요청을 수신하도록 dnsmasq를 설정
-echo "interface=${INT_NIC}" > /etc/dnsmasq.d/ww4-interface.conf
+# 디버깅 메시지 켜기
+yq -i '.nodeprofiles.default.kernel.args -= ["quiet"]'  /etc/warewulf/nodes.conf
+echo "log-debug" >> /etc/dnsmasq.d/ww4-debug.conf
 
-cat /etc/dnsmasq.d/ww4-interface.conf
+# runtime overlay는 특권 소스 포트(root)에서 온 요청에만 제공
+yq -i '.warewulf.secure = true' /etc/warewulf/warewulf.conf
 
-# DNS 기능은 비활성화하도록 dnsmasq를 설정
-echo "port=0" >> /etc/dnsmasq.d/ww4-interface.conf
+# wwctl을 쓰기 전에 warewulfd 서비스를 활성화하고 시작
+systemctl enable --now warewulfd.service
 
-cat /etc/dnsmasq.d/ww4-interface.conf
-
-# 부팅 시 디버깅 메시지를 활성화합니다.
-yq -i '.nodeprofiles.default.kernel.args -= ["quiet"]' /etc/warewulf/nodes.conf
-echo "log-debug" >> /etc/dnsmasq.d/ww4-interface.conf
-
-grep "quiet" /etc/warewulf/nodes.conf # 출력물 없어야함
-grep "log" /etc/dnsmasq.d/ww4-interface.conf
-
-# wwctl 명령어를 사용하기 전에 warewulfd 서비스를 활성화하고 시작
-systemctl enable --now warewulfd
-
-# 새로운 "nodes" 프로필을 생성하고 "default" 프로필을 상속받도록 설정
+# "default" 프로필을 상속하는 "nodes" 프로필 생성
 wwctl profile add nodes --profile default --comment "Nodes profile"
 
-# 노드 설정 파일들을 저장할 "nodeconfig" 오버레이를 새로 생성하고, syncuser 오버레이를 사용
+# 노드 설정 파일을 담을 "nodeconfig" overlay를 만들고,
+# SMS(마스터)의 timezone 설정을 상속하며, syncuser overlay를 사용한다.
+# "secrets" runtime overlay에는 root만 읽을 수 있는 파일을 둔다.
+# 여기서 secrets의 /etc를 0755로 미리 만든다. "import --parents"로 만들면
+# 처음 가져온 키 파일의 모드(0500)를 따라가고, 노드의 /etc도 그 모드가 된다.
+# SSH 호스트 키는 system overlay에서 runtime overlay로 옮긴다
+# ("~"는 "default"에서 상속된 overlay를 제거한다).
 wwctl overlay create nodeconfig
-wwctl profile set --yes nodes --system-overlays nodeconfig --runtime-overlays syncuser
+wwctl overlay create secrets
+wwctl overlay mkdir secrets /etc
+wwctl profile set --yes nodes \
+    --system-overlays nodeconfig,localtime,~ssh.host_keys \
+    --runtime-overlays syncuser,secrets,ssh.host_keys
 
 # 기본 네트워크 구성을 설정
 wwctl profile set -y nodes --netname=default --netdev=${NODE_INT_NIC}
@@ -403,6 +409,10 @@ EOF
 dnf -y install ohpc-slurm-client
 dnf -y install chrony
 dnf -y install lmod-ohpc
+
+# 패키지가 생성한 munge 키 삭제: 노드는 runtime overlay(secrets)로 마스터 키를 받음
+rm -f /etc/munge/munge.key
+
 systemctl enable munge.service
 systemctl enable slurmd.service
 EOF
@@ -442,11 +452,8 @@ tail  -1 ~/dasan_log_ohpc_nodeIBSupport.txt
 dnf -y --installroot=${CHROOT} install libibverbs-utils libpsm2  >> ~/dasan_log_ohpc_nodeIBSupport.txt 2>&1
 tail  -1 ~/dasan_log_ohpc_nodeIBSupport.txt
 ```
-##### ##### Import File for IPoIB Interfaces
-```bash
-```
 
-#### #### 3.8.4.3 Increase locked memory limits
+#### #### 3.8.4.2 Increase locked memory limits
 
 ##### ###### Update memlock settings on master
 ```bash
@@ -467,7 +474,7 @@ perl -pi -e 's/# End of file/\* hard memlock unlimited\n$&/s' ${CHROOT}/etc/secu
 tail ${CHROOT}/etc/security/limits.conf
 ```
 
-#### #### 3.8.4.4 Enable ssh control via resource manager (only Slurm)
+#### #### 3.8.4.3 Enable ssh control via resource manager (only Slurm)
 
 An additional optional customization that is recommended is to restrict ssh access on    
 compute nodes to only allow access by users who have an active job associated with the node.   
@@ -480,7 +487,7 @@ To enable this feature within the compute image, issue the following:
 echo "account required pam_slurm.so" >> $CHROOT/etc/pam.d/sshd
 ```
 
-#### #### 3.8.4.5 Add GPU drive (GPU노드 있을시)
+#### #### 3.8.4.4 Add GPU drive (GPU노드 있을시)
 ```bash
 # Add NVIDIA GPU driver repository to the SMS
 dnf -y install cuda-repo-ohpc
@@ -509,7 +516,7 @@ dnf -y update
 EOF
 ```
 
-#### #### 3.8.4.6 Add Lustre client 
+#### #### 3.8.4.5 Add Lustre client 
 
 ```bash
 # Add Lustre client software to master host
@@ -533,8 +540,8 @@ echo "10.xx.xx.x:/lustre  /lustre  lustre  defaults,localflock,noauto,x-systemd.
 # Make file of lustre.conf (lnet config)
 #echo "options lnet networks=o2ib(ib0)" >> /etc/modprobe.d/lustre.conf
 #echo "options lnet networks=o2ib(ib0)" >> $CHROOT/etc/modprobe.d/lustre.conf
-echo "options lnet networks=tcp(eno2)" >> /etc/modprobe.d/lustre.conf
-echo "options lnet networks=tcp(eno2)" >> $CHROOT/etc/modprobe.d/lustre.conf
+echo "options lnet networks=tcp(${INT_NIC})"      >> /etc/modprobe.d/lustre.conf
+echo "options lnet networks=tcp(${NODE_INT_NIC})" >> $CHROOT/etc/modprobe.d/lustre.conf
 ```
 
 ```bash
@@ -545,7 +552,7 @@ mount -t lustre -o localflock 10.xx.xx.x:/lustre /lustre
 ```
 
 
-#### #### 3.8.4.7 Enable forwarding of system logs
+#### #### 3.8.4.6 Enable forwarding of system logs
 ```bash
 # Configure SMS to receive messages and reload rsyslog configuration
 echo 'module(load="imudp")'           >> /etc/rsyslog.d/ohpc.conf
@@ -589,6 +596,16 @@ wwctl profile set --yes nodes --tagadd ntpserver=${MASTER_IP}
 wwctl overlay import --parents nodeconfig \
 /opt/ohpc/pub/examples/network/NetworkManager-wait-online.service.d/override.conf \
 /etc/systemd/system/NetworkManager-wait-online.service.d/override.conf
+
+# runtime overlay(SSH 호스트 키)가 적용된 뒤에 sshd가 뜨도록 설정
+mkdir -p /opt/ohpc/admin/warewulf
+printf '[Unit]\nWants=wwclient.service\nAfter=wwclient.service\n' \
+	> /opt/ohpc/admin/warewulf/wait-wwclient.conf
+for unit in sshd.service sshd-keygen@.service; do
+	wwctl overlay import --parents nodeconfig \
+		/opt/ohpc/admin/warewulf/wait-wwclient.conf \
+		/etc/systemd/system/${unit}.d/wait-wwclient.conf
+done
 ```
 
 ```bash
@@ -602,17 +619,23 @@ cat /opt/ohpc/pub/examples/slurm/slurmd.ww
 # Set the value of the slurmctld tag to the $sms_ip for the nodes profile.
 wwctl profile set --yes nodes --tagadd slurmctld=${MASTER_IP}
 
-# Configure munge
-wwctl overlay import --parents nodeconfig /etc/munge/munge.key
-wwctl overlay chown nodeconfig /etc/munge/munge.key $(id -u munge) $(id -g munge)
-wwctl overlay chown nodeconfig /etc/munge $(id -u munge) $(id -g munge)
-wwctl overlay chmod nodeconfig /etc/munge 0700
+# Configure munge: 키는 runtime overlay(secrets)에, munge만 읽을 수 있게
+wwctl overlay import --parents secrets /etc/munge/munge.key
+wwctl overlay chown secrets /etc/munge/munge.key "$(id -u munge):$(id -g munge)"
+wwctl overlay chown secrets /etc/munge "$(id -u munge):$(id -g munge)"
+wwctl overlay chmod secrets /etc/munge 0700
+wwctl overlay chmod secrets /etc/munge/munge.key 0400
+
+# wwclient가 runtime overlay(munge 키)를 적용한 뒤에 munge 시작
+wwctl overlay import --parents nodeconfig \
+	/opt/ohpc/admin/warewulf/wait-wwclient.conf \
+	/etc/systemd/system/munge.service.d/wait-wwclient.conf
 ```
 
 
 
 ## ## [3.9 Finalizing provisioning configuration][contents]
-Warewulf는 선택적으로, 계산 노드에서 ramfs나 디스크로의 투‑스테이지 프로비저닝을 지원한다. 이때 노드들은 여전히 스테이트리스 상태이지만, 프로비저닝 과정 중에 이미지가 디스크로 복사되고, 매 부팅 시마다 다시 프로비저닝된다. 이는 예를 들어 GPU 드라이버처럼 계산 노드 이미지가 매우 크거나, 계산 노드의 메모리가 제한적인 경우에 유용하다. 투‑스테이지 프로비저닝을 설정하려면 계산 노드에 Dracut과 ignition을 설치해야 하며, ignition은 스왑과 로컬 스토리지를 프로비저닝하는 데에도 사용할 수 있다(자세한 내용은 Warewulf 문서를 참조). 아래 예제는 기본값인 ramfs로 프로비저닝하는 경우를 보여준다. 디스크로 프로비저닝하는 방법은 다음 절을 참고하라. 디버깅을 돕기 위해, 3.9.4절에서 설명하는 커널 인자에 rd.shell을 추가해 두면 문제 해결에 도움이 된다.
+Warewulf는 선택적으로, 계산 노드에서 ramfs나 디스크로의 투‑스테이지 프로비저닝을 지원한다. 이때 노드들은 여전히 스테이트리스 상태이지만, 프로비저닝 과정 중에 이미지가 디스크로 복사되고, 매 부팅 시마다 다시 프로비저닝된다. 이는 예를 들어 GPU 드라이버처럼 계산 노드 이미지가 매우 크거나, 계산 노드의 메모리가 제한적인 경우에 유용하다. 투‑스테이지 프로비저닝을 설정하려면 계산 노드에 Dracut과 ignition을 설치해야 하며, ignition은 스왑과 로컬 스토리지를 프로비저닝하는 데에도 사용할 수 있다(자세한 내용은 Warewulf 문서를 참조). 아래 예제는 기본값인 ramfs로 프로비저닝하는 경우를 보여준다. 디스크로 프로비저닝하는 방법은 다음 절을 참고하라.
 
 ### ### 3.9.1 Two-Stage Provisioning (optional)
 ```bash
@@ -651,6 +674,7 @@ wwctl profile set nodes --yes --root=/dev/disk/by-partlabel/rootfs
 ### ### 3.9.2  Build image image and overlays
 
 ```bash
+rm -f ${CHROOT}/etc/munge/munge.key
 wwctl image build almalinux-10
 wwctl overlay build
 
@@ -669,7 +693,8 @@ wwctl node list
 
 #### #### Optionally define IPoIB network settings (required if planning to mount Lustre/BeeGFS over IB)
 ```bash
-wwctl node set --yes node01 --netname=ib --netdev=ib0 --ipaddr=10.100.1.1 --netmask=255.255.255.0
+wwctl node set --yes node01 --netname=ib --type=infiniband \
+	--netdev=${NODE_IB_NIC} --ipaddr=172.1.1.1 --netmask=${IPOIB_NETMASK}
 ```
 
 # build the overlays for all the nodes
@@ -847,7 +872,7 @@ adduser testuser
 passwd  testuser
 
 wwctl configure --all
-wwctl overay build
+wwctl overlay build
 ```
 
 ### ### 5.2 Interactive execution
@@ -911,8 +936,6 @@ dnf install -y mariadb-server
 systemctl enable --now mariadb
 
 systemctl status slurmdbd
-systemctl start --now mariadb
-
 ```
 
 ## ## make slurmdbd.conf
@@ -944,7 +967,7 @@ EOF
 cat /etc/slurm/slurmdbd.conf
 
 chmod 600     /etc/slurm/slurmdbd.conf
-chown slurm.  /etc/slurm/slurmdbd.conf
+chown slurm:slurm  /etc/slurm/slurmdbd.conf
 
 ```
 
@@ -1140,23 +1163,17 @@ stress -c 4
 ```bash
 dnf -y install --installroot ${CHROOT}   nvidia-fabric-manager cuda-drivers-fabricmanager nvidia-fabric-manager-devel   
 
-chroot $CHROOT systemctl enable nvidia-fabricmanager
+wwctl image exec --build=false almalinux-10 -- systemctl enable nvidia-fabricmanager
+wwctl image build almalinux-10
 ```
 
 ## ## gpustat (python3) install to VNFS
 ```bash
 dnf -y  install --installroot=${CHROOT}  python3-devel python3-pip ncurses-devel  
 
-chroot  ${CHROOT}
-
-pip3 list
+wwctl image exec almalinux-10 -- /bin/bash -ex <<- EOF
 pip3 install --upgrade gpustat
-pip3 -V
-pip3 list | grep -i gpustat
-
-exit
-
-wwvnfs --chroot  ${CHROOT}
+EOF
 
 # gpustat  --force-color 
 ```
