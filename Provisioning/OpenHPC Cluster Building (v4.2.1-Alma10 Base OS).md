@@ -1159,7 +1159,7 @@ stress -c 4
 
 ```
 
-# # [7. GPU Node Provisioning of OpenHPC Cluster][contents]
+# # [7. GPU Node Provisioning of OpenHPC Cluster_(H100,H200,B200 ... NVswitch 전용)][contents]
 ## ## nvlink GPU 필수 package
 ```bash
 dnf -y install --installroot ${CHROOT}   nvidia-fabric-manager cuda-drivers-fabricmanager nvidia-fabric-manager-devel   
