@@ -205,6 +205,10 @@ chronyc sourcestats
 
 ### ### Install slurm server meta-package
 ```bash
+
+# EPEL 저장소에서 slurm 패키지 제외 (설정에 영구 저장)
+dnf config-manager --save --setopt=epel.exclude='slurm*'
+
 dnf -y install ohpc-slurm-server \
   >> ~/dasan_log_ohpc_resourcemanager_slurm.txt 2>&1
 
