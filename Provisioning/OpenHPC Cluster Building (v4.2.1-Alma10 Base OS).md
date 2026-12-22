@@ -80,7 +80,7 @@ export MASTER_IP=10.1.1.200
 export MASTER_PREFIX=24
 export MASTER_SUBNET=255.255.255.0
 export MASTER_NETWORK=10.1.1.0
-export NODE_INT_NIC=eth0
+export NODE_INT_NIC=eno1
 
 # 인터페이스 이름.
 export EXT_NIC=eno1 # 외부망.      # ip a 로 확인 (eno8303 등)
